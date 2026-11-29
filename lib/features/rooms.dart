@@ -199,9 +199,6 @@ class _RoomsPageState extends State<RoomsPage> {
             ],
           ),
         ),
-        Notice(
-          '${context.t('availabilityHint')}\n${context.t('timezone')}: ${s.timezone}',
-        ),
         if (error != null) Failure(error!, load),
         if (loading) const Loading(),
         if (items == null && !loading && error == null)

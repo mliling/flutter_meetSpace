@@ -212,9 +212,12 @@ class _BookingDetailPageState extends State<BookingDetailPage> {
       error = null;
     });
     try {
-      await MeetSpaceRepository(
+      final result = await MeetSpaceRepository(
         widget.session,
       ).action(widget.id, action, payload);
+      if (mounted && result['data'] is Json) {
+        setState(() => booking = result['data'] as Json);
+      }
       widget.session.changed();
       await load();
       if (mounted) feedback(context, context.t('actionSaved'));
@@ -252,25 +255,144 @@ class _BookingDetailPageState extends State<BookingDetailPage> {
   }
 
   Future<void> extend() async {
-    final old = widget.session.local(booking!['end_at']);
-    final time = await showTimePicker(
+    final s = widget.session;
+    final start = s.local(booking!['start_at']);
+    final old = s.local(booking!['end_at']);
+    final sameDay =
+        old.year == start.year &&
+        old.month == start.month &&
+        old.day == start.day;
+    final startDay = DateTime(start.year, start.month, start.day);
+    final suggested = sameDay
+        ? old.add(const Duration(minutes: 30))
+        : start.add(const Duration(hours: 1));
+    final initialDay = DateTime(suggested.year, suggested.month, suggested.day);
+    var pickedDate = initialDay.isBefore(startDay) ? startDay : initialDay;
+    var pickedTime = TimeOfDay.fromDateTime(suggested);
+    final minEnd = sameDay ? old : start;
+    final presets = [
+      ('extend15', old.add(const Duration(minutes: 15))),
+      ('extend30', old.add(const Duration(minutes: 30))),
+      ('extend60', old.add(const Duration(hours: 1))),
+    ];
+    final end = await showModalBottomSheet<DateTime>(
       context: context,
-      initialTime: TimeOfDay.fromDateTime(old.add(const Duration(minutes: 30))),
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final customEnd = s.wall(
+            pickedDate,
+            pickedTime.hour,
+            pickedTime.minute,
+          );
+          final validCustom = customEnd.isAfter(minEnd);
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                20,
+                20,
+                16 + MediaQuery.viewInsetsOf(ctx).bottom,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    ctx.t('extend'),
+                    style: Theme.of(ctx).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 12),
+                  ...presets.map(
+                    (item) => Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: FilledButton.tonal(
+                        onPressed: () => Navigator.pop(ctx, item.$2),
+                        child: Text(
+                          '${ctx.t(item.$1)} · ${dateLabel(s, item.$2.toIso8601String(), 'd MMM, HH:mm')}',
+                        ),
+                      ),
+                    ),
+                  ),
+                  const Divider(),
+                  Text(
+                    ctx.t('customTime'),
+                    style: Theme.of(ctx).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final date = await showDatePicker(
+                              context: ctx,
+                              initialDate: pickedDate,
+                              firstDate: startDay,
+                              lastDate: DateTime(start.year + 2),
+                            );
+                            if (date != null && ctx.mounted) {
+                              setSheet(() => pickedDate = date);
+                            }
+                          },
+                          icon: const Icon(Icons.event),
+                          label: Text(
+                            dateLabel(
+                              s,
+                              customEnd.toIso8601String(),
+                              'd MMM yyyy',
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final time = await showTimePicker(
+                              context: ctx,
+                              initialTime: pickedTime,
+                            );
+                            if (time != null && ctx.mounted) {
+                              setSheet(() => pickedTime = time);
+                            }
+                          },
+                          icon: const Icon(Icons.schedule),
+                          label: Text(
+                            dateLabel(s, customEnd.toIso8601String(), 'HH:mm'),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (!validCustom) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      ctx.t('laterEnd'),
+                      style: TextStyle(
+                        color: Colors.red.shade800,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: validCustom
+                        ? () => Navigator.pop(ctx, customEnd)
+                        : null,
+                    child: Text(
+                      '${ctx.t('save')} · ${dateLabel(s, customEnd.toIso8601String(), 'd MMM, HH:mm')}',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
-    if (time == null || !mounted) return;
-    final end = widget.session.wall(old, time.hour, time.minute);
-    if (!end.isAfter(old)) {
-      feedback(context, context.t('laterEnd'));
-      return;
-    }
-    if (await confirm(
-          context,
-          context.t('extend'),
-          '${context.t('newEnd')}: ${dateLabel(widget.session, end.toIso8601String(), 'd MMM, HH:mm')}',
-        ) &&
-        mounted) {
-      action('extend', {'end_at': end.toUtc().toIso8601String()});
-    }
+    if (end == null || !mounted) return;
+    await action('extend', {'end_at': end.toUtc().toIso8601String()});
   }
 
   Future<void> download(Json attachment) async {
@@ -301,8 +423,10 @@ class _BookingDetailPageState extends State<BookingDetailPage> {
         onRefresh: load,
         children: [
           if (b == null && error == null) const Loading(),
-          if (error != null) Failure(error!, load),
+          if (b == null && error != null) Failure(error!, load),
           if (b != null) ...[
+            if (error != null)
+              Notice(Copy.of(context).error(error!), error: true),
             Heading('${b['title']}', subtitle: '${b['reference']}'),
             StatusBadge('${b['operational_status'] ?? status}'),
             const SizedBox(height: 16),

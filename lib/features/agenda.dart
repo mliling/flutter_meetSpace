@@ -195,11 +195,6 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
         ],
-        const SizedBox(height: 12),
-        Text(
-          '${context.t('timezone')}: ${s.timezone}',
-          style: const TextStyle(color: Civic.muted, fontSize: 12),
-        ),
       ],
     );
   }
@@ -422,11 +417,6 @@ class _AgendaPageState extends State<AgendaPage> {
               child: Text(context.t('loadMore')),
             ),
         ],
-        const SizedBox(height: 16),
-        Text(
-          '${context.t('timezone')}: ${s.timezone}',
-          style: const TextStyle(color: Civic.muted),
-        ),
       ],
     );
   }

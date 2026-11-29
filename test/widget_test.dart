@@ -9,6 +9,7 @@ import 'package:flutter_meetspace/core/api.dart';
 import 'package:flutter_meetspace/core/copy.dart';
 import 'package:flutter_meetspace/core/session.dart';
 import 'package:flutter_meetspace/features/booking_form.dart';
+import 'package:flutter_meetspace/features/bookings.dart';
 
 class MemoryCredentials implements Credentials {
   final values = <String, String>{};
@@ -300,9 +301,34 @@ void main() {
   });
   test('application timezone is independent of device timezone', () {
     final s = session();
+    expect(s.timezone, 'Asia/Phnom_Penh');
     expect(s.local('2026-11-05T03:00:00Z').hour, 10);
     expect(s.wall(DateTime(2026, 11, 5), 10, 0).toUtc().hour, 3);
   });
+  testWidgets(
+    'rooms, home, and schedule keep Asia/Phnom_Penh without displaying the timezone message',
+    (tester) async {
+      final s = session();
+      await boot(tester, s);
+      expect(s.timezone, 'Asia/Phnom_Penh');
+      expect(find.textContaining('Meeting timezone'), findsNothing);
+      expect(find.textContaining('Asia/Phnom_Penh'), findsNothing);
+      await tester.tap(find.text('Schedule'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Meeting timezone'), findsNothing);
+      expect(find.textContaining('Asia/Phnom_Penh'), findsNothing);
+      await tester.tap(find.text('Rooms'));
+      await tester.pumpAndSettle();
+      expect(find.text('Find an available room'), findsOneWidget);
+      expect(
+        find.textContaining('Availability is checked again by the server.'),
+        findsNothing,
+      );
+      expect(find.textContaining('Meeting timezone'), findsNothing);
+      expect(find.textContaining('Asia/Phnom_Penh'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets('booking submission retains the form when availability changes', (
     tester,
   ) async {
@@ -361,4 +387,192 @@ void main() {
     expect(find.text('Edit details'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets(
+    'booking detail keeps extend available and shows action errors without retry',
+    (tester) async {
+      final atMidnight = {
+        ...booking(status: 'approved'),
+        'start_at': '2026-11-26T01:30:00Z',
+        'end_at': '2026-11-26T17:00:00Z',
+      };
+      final extendable = {
+        ...booking(status: 'approved'),
+        'start_at': '2026-11-26T01:30:00Z',
+        'end_at': '2026-11-26T03:00:00Z',
+      };
+      final s1 = session(
+        handler: (req) async {
+          if (req.url.path.endsWith('/bookings/BOOK1')) {
+            return response({'data': atMidnight});
+          }
+          return response({
+            'data': [],
+            'meta': {'timezone': 'Asia/Phnom_Penh'},
+            'filters': {'rooms': [], 'departments': []},
+          });
+        },
+      );
+      await boot(tester, s1);
+      Navigator.push(
+        tester.element(find.byType(NavigationBar)),
+        MaterialPageRoute<void>(
+          builder: (_) => BookingDetailPage(session: s1, id: 'BOOK1'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Extend meeting'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Extend meeting'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+
+      final s2 = session(
+        handler: (req) async {
+          if (req.url.path.endsWith('/bookings/BOOK1')) {
+            return response({'data': extendable});
+          }
+          if (req.method == 'POST' && req.url.path.endsWith('/extend')) {
+            return response({
+              'message':
+                  'Extension must be within room operating hours on the same day.',
+            }, 422);
+          }
+          return response({
+            'data': [],
+            'meta': {'timezone': 'Asia/Phnom_Penh'},
+            'filters': {'rooms': [], 'departments': []},
+          });
+        },
+      );
+      await boot(tester, s2);
+      Navigator.push(
+        tester.element(find.byType(NavigationBar)),
+        MaterialPageRoute<void>(
+          builder: (_) => BookingDetailPage(session: s2, id: 'BOOK1'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Extend meeting'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Extend meeting'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('+15 min'), findsOneWidget);
+      expect(find.textContaining('+30 min'), findsOneWidget);
+      expect(find.textContaining('+1 hour'), findsOneWidget);
+      expect(find.text('Select date & time'), findsOneWidget);
+      await tester.tap(find.textContaining('+30 min'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Extension must be within room operating hours on the same day.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Try again'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+
+      var current = Map<String, dynamic>.from(extendable);
+      final s3 = session(
+        handler: (req) async {
+          if (req.url.path.endsWith('/bookings/BOOK1')) {
+            return response({'data': current});
+          }
+          if (req.method == 'POST' && req.url.path.endsWith('/extend')) {
+            final body = jsonDecode(req.body) as Json;
+            expect(body['end_at'], '2026-11-27T03:30:00.000Z');
+            current = {...current, 'end_at': body['end_at']};
+            return response({'data': current});
+          }
+          return response({
+            'data': [],
+            'meta': {'timezone': 'Asia/Phnom_Penh'},
+            'filters': {'rooms': [], 'departments': []},
+          });
+        },
+      );
+      await boot(tester, s3);
+      Navigator.push(
+        tester.element(find.byType(NavigationBar)),
+        MaterialPageRoute<void>(
+          builder: (_) => BookingDetailPage(session: s3, id: 'BOOK1'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Extend meeting'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Extend meeting'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('26 Nov 2026'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('27'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('10:30'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Save ·'));
+      await tester.pumpAndSettle();
+      expect(find.text('Thu, 26 Nov · 08:30 – 10:30'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+
+      var midnightBooking = Map<String, dynamic>.from(atMidnight);
+      final s4 = session(
+        handler: (req) async {
+          if (req.url.path.endsWith('/bookings/BOOK1')) {
+            return response({'data': midnightBooking});
+          }
+          if (req.method == 'POST' && req.url.path.endsWith('/extend')) {
+            final body = jsonDecode(req.body) as Json;
+            expect(body['end_at'], '2026-11-26T02:30:00.000Z');
+            midnightBooking = {...midnightBooking, 'end_at': body['end_at']};
+            return response({'data': midnightBooking});
+          }
+          return response({
+            'data': [],
+            'meta': {'timezone': 'Asia/Phnom_Penh'},
+            'filters': {'rooms': [], 'departments': []},
+          });
+        },
+      );
+      await boot(tester, s4);
+      Navigator.push(
+        tester.element(find.byType(NavigationBar)),
+        MaterialPageRoute<void>(
+          builder: (_) => BookingDetailPage(session: s4, id: 'BOOK1'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Extend meeting'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Extend meeting'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('26 Nov 2026'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('26'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('09:30'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('Save ·'));
+      await tester.pumpAndSettle();
+      expect(find.text('Thu, 26 Nov · 08:30 – 09:30'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }
