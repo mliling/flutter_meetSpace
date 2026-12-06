@@ -40,6 +40,8 @@ class Session extends ChangeNotifier {
   }
   bool can(String permission) =>
       (user?['permissions'] as List? ?? []).contains(permission);
+  bool hasRole(String role) =>
+      (user?['roles'] as List? ?? []).contains(role);
   tz.Location get location => tz.getLocation(timezone);
   DateTime get now => tz.TZDateTime.now(location);
   DateTime local(dynamic value) =>

@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:pdfrx/pdfrx.dart';
 import '../core/api.dart';
 import '../core/attachments.dart';
 import '../core/copy.dart';
@@ -6,6 +8,49 @@ import '../core/repository.dart';
 import '../core/session.dart';
 import '../shared/widgets.dart';
 import 'booking_form.dart';
+
+bool isImageAttachment(Json attachment) {
+  final mime = '${attachment['mime_type'] ?? ''}'.toLowerCase();
+  final name = '${attachment['name'] ?? ''}'.toLowerCase();
+  return mime.startsWith('image/') ||
+      RegExp(r'\.(png|jpe?g|gif|webp|bmp)$').hasMatch(name);
+}
+
+bool isPdfAttachment(Json attachment) {
+  final mime = '${attachment['mime_type'] ?? ''}'.toLowerCase();
+  final name = '${attachment['name'] ?? ''}'.toLowerCase();
+  return mime == 'application/pdf' || name.endsWith('.pdf');
+}
+
+bool isPreviewableAttachment(Json attachment) =>
+    isImageAttachment(attachment) || isPdfAttachment(attachment);
+
+IconData _attachmentIcon(Json attachment) {
+  if (isImageAttachment(attachment)) return Icons.image_outlined;
+  if (isPdfAttachment(attachment)) return Icons.picture_as_pdf_outlined;
+  return Icons.description_outlined;
+}
+
+Future<void> openBookingAttachment(
+  BuildContext context,
+  Session session,
+  String bookingId,
+  Json attachment,
+) {
+  if (isPreviewableAttachment(attachment)) {
+    return Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AttachmentViewerPage(
+          session: session,
+          bookingId: bookingId,
+          attachment: attachment,
+        ),
+      ),
+    );
+  }
+  return openAttachment(session.api, bookingId, attachment);
+}
 
 Future<void> openBooking(BuildContext context, Session session, String id) =>
     Navigator.push(
@@ -85,21 +130,21 @@ class _BookingsPageState extends State<BookingsPage> {
   bool matches(Json b) {
     final status = '${b['status']}';
     if (widget.approvals) return status == 'pending';
-    if (filter == 'ongoing') return status == 'in_progress';
-    final previous =
-        ['completed', 'cancelled', 'rejected'].contains(status) ||
-        widget.session.local(b['end_at']).isBefore(widget.session.now) &&
-            status != 'in_progress';
-    return filter == 'previous'
-        ? previous
-        : !previous && status != 'in_progress';
+    final terminal = ['completed', 'cancelled', 'rejected'].contains(status);
+    final now = widget.session.now;
+    final start = widget.session.local(b['start_at']);
+    final end = widget.session.local(b['end_at']);
+    final isInProgress = status == 'in_progress';
+    final previous = terminal || (!isInProgress && !end.isAfter(now));
+    if (filter == 'previous') return previous;
+    final ongoing = !previous && (isInProgress || !start.isAfter(now));
+    if (filter == 'ongoing') return ongoing;
+    return !previous && !ongoing;
   }
 
   @override
   Widget build(BuildContext context) {
-    final filtered = widget.approvals
-        ? (items ?? []).where(matches).toList()
-        : items ?? [];
+    final filtered = (items ?? []).where(matches).toList();
     final body = PageBody(
       onRefresh: load,
       children: [
@@ -153,6 +198,38 @@ class _BookingsPageState extends State<BookingsPage> {
                     if (mounted) load();
                   },
                 ),
+                if (!widget.approvals &&
+                    (b['attachments'] as List? ?? []).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: (b['attachments'] as List)
+                          .cast<Json>()
+                          .map(
+                            (a) => ActionChip(
+                              avatar: Icon(_attachmentIcon(a), size: 18),
+                              label: Text('${a['name']}'),
+                              onPressed: () async {
+                                try {
+                                  await openBookingAttachment(
+                                    context,
+                                    widget.session,
+                                    '${b['id']}',
+                                    a,
+                                  );
+                                } catch (e) {
+                                  if (mounted) {
+                                    setState(() => error = e);
+                                  }
+                                }
+                              },
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -162,6 +239,7 @@ class _BookingsPageState extends State<BookingsPage> {
               child: Text(context.t('loadMore')),
             ),
         ],
+        if (!widget.approvals) const SizedBox(height: 72),
       ],
     );
     return widget.approvals
@@ -270,11 +348,6 @@ class _BookingDetailPageState extends State<BookingDetailPage> {
     var pickedDate = initialDay.isBefore(startDay) ? startDay : initialDay;
     var pickedTime = TimeOfDay.fromDateTime(suggested);
     final minEnd = sameDay ? old : start;
-    final presets = [
-      ('extend15', old.add(const Duration(minutes: 15))),
-      ('extend30', old.add(const Duration(minutes: 30))),
-      ('extend60', old.add(const Duration(hours: 1))),
-    ];
     final end = await showModalBottomSheet<DateTime>(
       context: context,
       isScrollControlled: true,
@@ -303,23 +376,6 @@ class _BookingDetailPageState extends State<BookingDetailPage> {
                     style: Theme.of(ctx).textTheme.titleLarge,
                   ),
                   const SizedBox(height: 12),
-                  ...presets.map(
-                    (item) => Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: FilledButton.tonal(
-                        onPressed: () => Navigator.pop(ctx, item.$2),
-                        child: Text(
-                          '${ctx.t(item.$1)} · ${dateLabel(s, item.$2.toIso8601String(), 'd MMM, HH:mm')}',
-                        ),
-                      ),
-                    ),
-                  ),
-                  const Divider(),
-                  Text(
-                    ctx.t('customTime'),
-                    style: Theme.of(ctx).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
@@ -401,7 +457,7 @@ class _BookingDetailPageState extends State<BookingDetailPage> {
       error = null;
     });
     try {
-      await openAttachment(widget.session.api, widget.id, attachment);
+      await openBookingAttachment(context, widget.session, widget.id, attachment);
     } catch (e) {
       if (mounted) setState(() => error = e);
     } finally {
@@ -587,9 +643,13 @@ class _BookingDetailPageState extends State<BookingDetailPage> {
               Heading(context.t('attachments')),
               ...(b['attachments'] as List).cast<Json>().map(
                 (a) => ListTile(
-                  leading: const Icon(Icons.description_outlined),
+                  leading: Icon(_attachmentIcon(a)),
                   title: Text('${a['name']}'),
-                  trailing: const Icon(Icons.open_in_new),
+                  trailing: Icon(
+                    isPreviewableAttachment(a)
+                        ? Icons.visibility_outlined
+                        : Icons.open_in_new,
+                  ),
                   onTap: busy ? null : () => download(a),
                 ),
               ),
@@ -667,4 +727,112 @@ class _ReasonDialogState extends State<ReasonDialog> {
       ),
     ],
   );
+}
+
+class AttachmentViewerPage extends StatefulWidget {
+  final Session session;
+  final String bookingId;
+  final Json attachment;
+  const AttachmentViewerPage({
+    super.key,
+    required this.session,
+    required this.bookingId,
+    required this.attachment,
+  });
+  @override
+  State<AttachmentViewerPage> createState() => _AttachmentViewerPageState();
+}
+
+class _AttachmentViewerPageState extends State<AttachmentViewerPage> {
+  Uint8List? bytes;
+  Object? error;
+  bool loading = true;
+  bool openingExternal = false;
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    try {
+      final data = await widget.session.api.download(
+        '/bookings/${widget.bookingId}/attachments/${widget.attachment['id']}',
+      );
+      if (mounted) setState(() => bytes = data);
+    } catch (e) {
+      if (mounted) setState(() => error = e);
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  Future<void> openExternal() async {
+    if (openingExternal) return;
+    setState(() => openingExternal = true);
+    try {
+      await openAttachment(
+        widget.session.api,
+        widget.bookingId,
+        widget.attachment,
+      );
+    } catch (e) {
+      if (mounted) feedback(context, Copy.of(context).error(e));
+    } finally {
+      if (mounted) setState(() => openingExternal = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = '${widget.attachment['name'] ?? ''}';
+    final isImage = isImageAttachment(widget.attachment);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(name, overflow: TextOverflow.ellipsis),
+        actions: [
+          if (!kIsWeb)
+            IconButton(
+              tooltip: context.t('openExternal'),
+              onPressed: openingExternal ? null : openExternal,
+              icon: const Icon(Icons.open_in_new),
+            ),
+        ],
+      ),
+      body: error != null
+          ? PageBody(children: [Failure(error!, load)])
+          : loading || bytes == null
+          ? const Center(child: CircularProgressIndicator())
+          : isImage
+          ? InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 5,
+              child: Center(
+                child: Image.memory(
+                  bytes!,
+                  fit: BoxFit.contain,
+                  errorBuilder: (ctx, _, _) => PageBody(
+                    children: [Notice(ctx.t('invalidResponse'), error: true)],
+                  ),
+                ),
+              ),
+            )
+          : PdfViewer.data(
+              bytes!,
+              sourceName:
+                  '${widget.bookingId}-${widget.attachment['id']}-$name',
+              params: PdfViewerParams(
+                errorBannerBuilder: (ctx, err, stackTrace, documentRef) =>
+                    PageBody(
+                      children: [Notice(ctx.t('invalidResponse'), error: true)],
+                    ),
+              ),
+            ),
+    );
+  }
 }

@@ -133,6 +133,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 ),
               ),
             ),
+      floatingActionButton: index == 1 || index == 3
+          ? FloatingActionButton.extended(
+              onPressed: () => select(2),
+              icon: const Icon(Icons.add),
+              label: Text(context.t('createNew')),
+            )
+          : null,
     );
   }
 }

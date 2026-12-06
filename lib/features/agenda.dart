@@ -417,6 +417,7 @@ class _AgendaPageState extends State<AgendaPage> {
               child: Text(context.t('loadMore')),
             ),
         ],
+        const SizedBox(height: 72),
       ],
     );
   }

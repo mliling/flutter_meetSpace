@@ -26,13 +26,14 @@ class MemoryCredentials implements Credentials {
   }
 }
 
-Json user({bool admin = false}) => {
+Json user({bool admin = false, List<String>? roles}) => {
   'id': 1,
   'name': 'Sophea Chan',
   'email': 'staff@example.test',
   'department': {'id': 1, 'name': 'Administration'},
-  'division': {'name': 'Operations'},
+  'division': {'id': 1, 'name': 'Operations'},
   'position': 'Officer',
+  'roles': roles ?? [if (admin) 'admin' else 'employee'],
   'permissions': [
     'room.view',
     'booking.view',
@@ -76,6 +77,7 @@ http.Response response(Object value, [int status = 200]) => http.Response(
 );
 Session session({
   bool admin = false,
+  List<String>? roles,
   Future<http.Response> Function(http.Request)? handler,
 }) {
   final client = MockClient(
@@ -98,7 +100,7 @@ Session session({
             });
           }
           if (req.url.path.endsWith('/auth/me')) {
-            return response({'user': user(admin: admin)});
+            return response({'user': user(admin: admin, roles: roles)});
           }
           if (req.url.path.endsWith('/bookings/approvals')) {
             return response({
@@ -126,7 +128,7 @@ Session session({
     credentials: MemoryCredentials(),
   );
   s.loading = false;
-  s.user = user(admin: admin);
+  s.user = user(admin: admin, roles: roles);
   s.api.token = 'test';
   return s;
 }
@@ -461,11 +463,13 @@ void main() {
       );
       await tester.tap(find.text('Extend meeting'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('+15 min'), findsOneWidget);
-      expect(find.textContaining('+30 min'), findsOneWidget);
-      expect(find.textContaining('+1 hour'), findsOneWidget);
-      expect(find.text('Select date & time'), findsOneWidget);
-      await tester.tap(find.textContaining('+30 min'));
+      expect(find.textContaining('+15 min'), findsNothing);
+      expect(find.textContaining('+30 min'), findsNothing);
+      expect(find.textContaining('+1 hour'), findsNothing);
+      expect(find.text('Select date & time'), findsNothing);
+      expect(find.text('26 Nov 2026'), findsOneWidget);
+      expect(find.text('10:30'), findsOneWidget);
+      await tester.tap(find.textContaining('Save ·'));
       await tester.pumpAndSettle();
       expect(
         find.text(
@@ -572,6 +576,535 @@ void main() {
       await tester.tap(find.textContaining('Save ·'));
       await tester.pumpAndSettle();
       expect(find.text('Thu, 26 Nov · 08:30 – 09:30'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'administration section in More tab is visible only for super_admin',
+    (tester) async {
+      for (final role in ['employee', 'admin']) {
+        await boot(tester, session(admin: role == 'admin', roles: [role]));
+        await tester.tap(find.text('More'));
+        await tester.pumpAndSettle();
+        // Profile card still displays the user's department ('Administration'),
+        // while the super_admin Administration section and entries are hidden.
+        expect(find.text('Administration'), findsOneWidget);
+        expect(find.text('Users'), findsNothing);
+        expect(find.text('Divisions'), findsNothing);
+        expect(find.text('Departments'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      }
+
+      await boot(tester, session(admin: true, roles: ['super_admin']));
+      await tester.tap(find.text('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Administration'), findsNWidgets(2));
+      expect(find.text('Users'), findsOneWidget);
+      expect(find.text('Divisions'), findsOneWidget);
+      expect(find.text('Departments'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'super_admin can manage departments, divisions, and users from More tab',
+    (tester) async {
+      final departmentsList = <Json>[
+        {
+          'id': 1,
+          'name': 'Administration Department',
+          'code': 'ADMIN',
+          'description': 'Core admin',
+          'is_active': true,
+          'users_count': 2,
+          'divisions_count': 1,
+        },
+        {
+          'id': 2,
+          'name': 'Finance Department',
+          'code': 'FIN',
+          'description': '',
+          'is_active': true,
+          'users_count': 0,
+          'divisions_count': 0,
+        },
+      ];
+      final divisionsList = <Json>[
+        {
+          'id': 10,
+          'department_id': 1,
+          'name': 'IT Division',
+          'code': 'IT',
+          'description': 'Tech team',
+          'is_active': true,
+          'users_count': 1,
+          'department': {
+            'id': 1,
+            'name': 'Administration Department',
+            'code': 'ADMIN',
+          },
+        },
+        {
+          'id': 20,
+          'department_id': 2,
+          'name': 'Budget Division',
+          'code': 'BUDGET',
+          'description': '',
+          'is_active': true,
+          'users_count': 0,
+          'department': {
+            'id': 2,
+            'name': 'Finance Department',
+            'code': 'FIN',
+          },
+        },
+      ];
+      final rolesList = <Json>[
+        {'id': 1, 'name': 'super_admin', 'description': 'Platform admin'},
+        {'id': 2, 'name': 'admin', 'description': 'Org admin'},
+        {'id': 3, 'name': 'employee', 'description': 'Staff'},
+      ];
+      final usersList = <Json>[
+        {
+          'id': 1,
+          'name': 'Sophea Chan',
+          'email': 'staff@example.test',
+          'position': 'Officer',
+          'status': 'ACTIVE',
+          'roles': ['super_admin'],
+          'department': {'id': 1, 'name': 'Administration Department'},
+          'division': {'id': 10, 'name': 'IT Division'},
+        },
+        {
+          'id': 2,
+          'name': 'Meng Liling',
+          'email': 'liling@meetspace.com',
+          'position': 'Finance Officer',
+          'status': 'ACTIVE',
+          'roles': ['employee'],
+          'department': {'id': 2, 'name': 'Finance Department'},
+          'division': {'id': 20, 'name': 'Budget Division'},
+        },
+      ];
+
+      final s = session(
+        admin: true,
+        roles: ['super_admin'],
+        handler: (req) async {
+          final path = req.url.path;
+          if (path.endsWith('/mobile/meetings')) {
+            return response({
+              'data': [],
+              'meta': {'timezone': 'Asia/Phnom_Penh'},
+              'filters': {'rooms': [], 'departments': []},
+            });
+          }
+          if (path.endsWith('/departments') && req.method == 'GET') {
+            return response({'data': departmentsList});
+          }
+          if (path.endsWith('/departments') && req.method == 'POST') {
+            final body = jsonDecode(req.body) as Json;
+            final created = {
+              'id': 3,
+              'name': body['name'],
+              'code': body['code'],
+              'description': body['description'],
+              'is_active': body['is_active'],
+              'users_count': 0,
+              'divisions_count': 0,
+            };
+            departmentsList.add(created);
+            return response({'department': created}, 201);
+          }
+          if (path.endsWith('/divisions') && req.method == 'GET') {
+            final deptId = int.tryParse(
+              req.url.queryParameters['department_id'] ?? '',
+            );
+            final list = deptId == null
+                ? divisionsList
+                : divisionsList
+                    .where((d) => d['department_id'] == deptId)
+                    .toList();
+            return response({'data': list});
+          }
+          if (path.endsWith('/divisions') && req.method == 'POST') {
+            final body = jsonDecode(req.body) as Json;
+            final dept = departmentsList.firstWhere(
+              (d) => d['id'] == body['department_id'],
+            );
+            final created = {
+              'id': 30,
+              'department_id': body['department_id'],
+              'name': body['name'],
+              'code': body['code'],
+              'description': body['description'],
+              'is_active': body['is_active'],
+              'users_count': 0,
+              'department': {
+                'id': dept['id'],
+                'name': dept['name'],
+                'code': dept['code'],
+              },
+            };
+            divisionsList.add(created);
+            return response({'data': created}, 201);
+          }
+          if (path.endsWith('/roles')) {
+            return response({'data': rolesList});
+          }
+          if (path.endsWith('/admin/users') && req.method == 'GET') {
+            return response({
+              'users': usersList,
+              'meta': {
+                'current_page': 1,
+                'last_page': 1,
+                'per_page': 25,
+                'total': usersList.length,
+              },
+            });
+          }
+          if (path.endsWith('/admin/users') && req.method == 'POST') {
+            final body = jsonDecode(req.body) as Json;
+            expect(body['department_id'], 1);
+            expect(body['division_id'], 10);
+            expect(body['role_ids'], [3]);
+            final created = {
+              'id': 3,
+              'name': body['name'],
+              'email': body['email'],
+              'position': body['position'],
+              'status': body['status'],
+              'roles': ['employee'],
+              'department': {'id': 1, 'name': 'Administration Department'},
+              'division': {'id': 10, 'name': 'IT Division'},
+            };
+            usersList.add(created);
+            return response({'user': created}, 201);
+          }
+          if (path.endsWith('/admin/users/2/status') && req.method == 'PUT') {
+            usersList[1] = {...usersList[1], 'status': 'INACTIVE'};
+            return response({'user': usersList[1]});
+          }
+          return response({'data': []});
+        },
+      );
+
+      await boot(tester, s);
+      await tester.tap(find.text('More'));
+      await tester.pumpAndSettle();
+
+      // Departments flow
+      await tester.tap(find.text('Departments'));
+      await tester.pumpAndSettle();
+      expect(find.text('Administration Department'), findsOneWidget);
+      await tester.tap(find.text('Add department'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextFormField).at(0),
+        'Planning Department',
+      );
+      await tester.enterText(find.byType(TextFormField).at(1), 'PLAN');
+      await tester.scrollUntilVisible(
+        find.text('Save'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Planning Department'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Divisions flow
+      await tester.tap(find.text('Divisions'));
+      await tester.pumpAndSettle();
+      expect(find.text('IT Division'), findsOneWidget);
+      await tester.tap(find.text('Add division'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextFormField).at(0),
+        'Digital Division',
+      );
+      await tester.enterText(find.byType(TextFormField).at(1), 'DIGITAL');
+      await tester.scrollUntilVisible(
+        find.text('Save'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Digital Division'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Users flow
+      await tester.tap(find.text('Users'));
+      await tester.pumpAndSettle();
+      expect(find.text('Meng Liling'), findsOneWidget);
+      expect(find.text('You'), findsOneWidget);
+      await tester.tap(find.text('Add user'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).at(0), 'Tok Chantha');
+      await tester.enterText(
+        find.byType(TextFormField).at(1),
+        'chantha@meetspace.com',
+      );
+      await tester.enterText(find.byType(TextFormField).at(2), 'password123');
+      await tester.enterText(
+        find.byType(TextFormField).at(3),
+        'Planning Officer',
+      );
+      await tester.scrollUntilVisible(
+        find.text('Employee'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Employee'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Employee'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Save'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Save'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tok Chantha'), findsOneWidget);
+      expect(find.text('chantha@meetspace.com'), findsOneWidget);
+      expect(find.text('Planning Officer · Administration Department · IT Division'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets('create new button in Schedule navigates to Find room tab', (
+    tester,
+  ) async {
+    await boot(tester, session());
+    await tester.tap(find.text('Schedule'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FloatingActionButton), findsOneWidget);
+    expect(find.text('Create new'), findsOneWidget);
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(FloatingActionButton), findsNothing);
+    expect(find.text('Find an available room'), findsOneWidget);
+    expect(find.text('Room name or location'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('create new button in My bookings navigates to Find room tab', (
+    tester,
+  ) async {
+    await boot(tester, session());
+    await tester.tap(find.text('My bookings'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FloatingActionButton), findsOneWidget);
+    expect(find.text('Create new'), findsOneWidget);
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(FloatingActionButton), findsNothing);
+    expect(find.text('Find an available room'), findsOneWidget);
+    expect(find.text('Room name or location'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets(
+    'My bookings filters upcoming, ongoing, and previous by time and status',
+    (tester) async {
+      final now = DateTime.now().toUtc();
+      final upcomingBooking = {
+        ...booking(status: 'approved'),
+        'id': 'UP1',
+        'title': 'Future planning',
+        'start_at': now.add(const Duration(hours: 2)).toIso8601String(),
+        'end_at': now.add(const Duration(hours: 3)).toIso8601String(),
+      };
+      final currentApprovedBooking = {
+        ...booking(status: 'approved'),
+        'id': 'ON1',
+        'title': 'Current sync',
+        'start_at': now.subtract(const Duration(minutes: 15)).toIso8601String(),
+        'end_at': now.add(const Duration(minutes: 45)).toIso8601String(),
+      };
+      final inProgressBooking = {
+        ...booking(status: 'in_progress'),
+        'id': 'ON2',
+        'title': 'Checked in session',
+        'start_at': now.subtract(const Duration(hours: 2)).toIso8601String(),
+        'end_at': now.subtract(const Duration(minutes: 30)).toIso8601String(),
+      };
+      final expiredBooking = {
+        ...booking(status: 'approved'),
+        'id': 'PREV1',
+        'title': 'Expired meeting',
+        'start_at': now.subtract(const Duration(hours: 4)).toIso8601String(),
+        'end_at': now.subtract(const Duration(hours: 3)).toIso8601String(),
+      };
+      final cancelledFutureBooking = {
+        ...booking(status: 'cancelled'),
+        'id': 'PREV2',
+        'title': 'Cancelled future meeting',
+        'start_at': now.add(const Duration(hours: 4)).toIso8601String(),
+        'end_at': now.add(const Duration(hours: 5)).toIso8601String(),
+      };
+
+      final s = session(
+        handler: (req) async {
+          if (req.url.path.endsWith('/mobile/meetings')) {
+            return response({
+              'data': [],
+              'meta': {'timezone': 'Asia/Phnom_Penh'},
+              'filters': {'rooms': [], 'departments': []},
+            });
+          }
+          if (req.url.path.endsWith('/bookings') &&
+              req.url.queryParameters['status'] == 'approved') {
+            return response({'data': []});
+          }
+          if (req.url.path.endsWith('/bookings')) {
+            return response({
+              'data': [
+                upcomingBooking,
+                currentApprovedBooking,
+                inProgressBooking,
+                expiredBooking,
+                cancelledFutureBooking,
+              ],
+              'meta': {'current_page': 1, 'last_page': 1},
+            });
+          }
+          return response({'data': []});
+        },
+      );
+
+      await boot(tester, s);
+      await tester.tap(find.text('My bookings'));
+      await tester.pumpAndSettle();
+
+      // Upcoming: only not-yet-expired future non-terminal booking
+      expect(find.text('Future planning'), findsOneWidget);
+      expect(find.text('Current sync'), findsNothing);
+      expect(find.text('Checked in session'), findsNothing);
+      expect(find.text('Expired meeting'), findsNothing);
+      expect(find.text('Cancelled future meeting'), findsNothing);
+
+      // Ongoing: current time window or checked-in (in_progress)
+      await tester.tap(find.text('Ongoing'));
+      await tester.pumpAndSettle();
+      expect(find.text('Current sync'), findsOneWidget);
+      expect(find.text('Checked in session'), findsOneWidget);
+      expect(find.text('Future planning'), findsNothing);
+      expect(find.text('Expired meeting'), findsNothing);
+      expect(find.text('Cancelled future meeting'), findsNothing);
+
+      // Previous: expired or terminal status
+      await tester.tap(find.text('Previous'));
+      await tester.pumpAndSettle();
+      expect(find.text('Expired meeting'), findsOneWidget);
+      expect(find.text('Cancelled future meeting'), findsOneWidget);
+      expect(find.text('Future planning'), findsNothing);
+      expect(find.text('Current sync'), findsNothing);
+      expect(find.text('Checked in session'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'My bookings can preview image and pdf attachments in-app',
+    (tester) async {
+      final now = DateTime.now().toUtc();
+      final pngBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      );
+      final pdfBytes = utf8.encode('%PDF-1.4\n%%EOF\n');
+      final withAttachments = {
+        ...booking(status: 'approved'),
+        'id': 'BOOK_ATT',
+        'title': 'Attachment review',
+        'start_at': now.add(const Duration(hours: 2)).toIso8601String(),
+        'end_at': now.add(const Duration(hours: 3)).toIso8601String(),
+        'attachments': [
+          {
+            'id': 1,
+            'name': 'agenda.png',
+            'mime_type': 'image/png',
+            'size': pngBytes.length,
+          },
+          {
+            'id': 2,
+            'name': 'brief.pdf',
+            'mime_type': 'application/pdf',
+            'size': pdfBytes.length,
+          },
+        ],
+      };
+      var requestedPdf = false;
+
+      final s = session(
+        handler: (req) async {
+          final path = req.url.path;
+          if (path.endsWith('/mobile/meetings')) {
+            return response({
+              'data': [],
+              'meta': {'timezone': 'Asia/Phnom_Penh'},
+              'filters': {'rooms': [], 'departments': []},
+            });
+          }
+          if (path.endsWith('/bookings/BOOK_ATT/attachments/1')) {
+            return http.Response.bytes(pngBytes, 200);
+          }
+          if (path.endsWith('/bookings/BOOK_ATT/attachments/2')) {
+            requestedPdf = true;
+            return http.Response.bytes(pdfBytes, 200);
+          }
+          if (path.endsWith('/bookings/BOOK_ATT')) {
+            return response({'data': withAttachments});
+          }
+          if (path.endsWith('/bookings') &&
+              req.url.queryParameters['status'] == 'approved') {
+            return response({'data': []});
+          }
+          if (path.endsWith('/bookings')) {
+            return response({
+              'data': [withAttachments],
+              'meta': {'current_page': 1, 'last_page': 1},
+            });
+          }
+          return response({'data': []});
+        },
+      );
+
+      await boot(tester, s);
+      await tester.tap(find.text('My bookings'));
+      await tester.pumpAndSettle();
+
+      // Preview image directly from My bookings chip
+      expect(find.text('agenda.png'), findsOneWidget);
+      expect(find.text('brief.pdf'), findsOneWidget);
+      await tester.tap(find.text('agenda.png'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AttachmentViewerPage), findsOneWidget);
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Open booking details and preview PDF attachment
+      await tester.tap(find.text('Attachment review'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('brief.pdf'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('brief.pdf'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('brief.pdf'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AttachmentViewerPage), findsOneWidget);
+      expect(requestedPdf, isTrue);
+
       await tester.pumpWidget(const SizedBox());
     },
   );

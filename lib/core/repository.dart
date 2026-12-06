@@ -83,4 +83,46 @@ class MeetSpaceRepository {
           'new_password_confirmation': confirmation,
         },
       );
+
+  Future<Json> roles() => api.request('GET', '/roles');
+
+  Future<Json> departments() => api.request('GET', '/departments');
+  Future<Json> createDepartment(Json body) =>
+      api.request('POST', '/departments', body: body);
+  Future<Json> updateDepartment(int id, Json body) =>
+      api.request('PUT', '/departments/$id', body: body);
+  Future<Json> deleteDepartment(int id) =>
+      api.request('DELETE', '/departments/$id');
+
+  Future<Json> divisions({int? departmentId}) => api.request(
+    'GET',
+    '/divisions',
+    query: {'department_id': ?departmentId},
+  );
+  Future<Json> createDivision(Json body) =>
+      api.request('POST', '/divisions', body: body);
+  Future<Json> updateDivision(int id, Json body) =>
+      api.request('PUT', '/divisions/$id', body: body);
+  Future<Json> deleteDivision(int id) =>
+      api.request('DELETE', '/divisions/$id');
+
+  Future<Json> adminUsers({String? keyword, int page = 1, int perPage = 25}) =>
+      api.request(
+        'GET',
+        '/admin/users',
+        query: {
+          'page': page,
+          'per_page': perPage,
+          if (keyword != null && keyword.trim().isNotEmpty)
+            'keyword': keyword.trim(),
+        },
+      );
+  Future<Json> createAdminUser(Json body) =>
+      api.request('POST', '/admin/users', body: body);
+  Future<Json> updateAdminUser(int id, Json body) =>
+      api.request('PUT', '/admin/users/$id', body: body);
+  Future<Json> toggleAdminUserStatus(int id) =>
+      api.request('PUT', '/admin/users/$id/status');
+  Future<Json> deleteAdminUser(int id) =>
+      api.request('DELETE', '/admin/users/$id');
 }

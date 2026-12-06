@@ -155,9 +155,20 @@ class StatusBadge extends StatelessWidget {
   const StatusBadge(this.status, {super.key});
   @override
   Widget build(BuildContext context) {
-    final color = switch (status) {
-      'approved' || 'available' || 'completed' => Civic.teal,
-      'rejected' || 'cancelled' || 'unavailable' => const Color(0xFFAC2430),
+    final key = status.toLowerCase();
+    final color = switch (key) {
+      'approved' ||
+      'available' ||
+      'completed' ||
+      'active' ||
+      'enabled' => Civic.teal,
+      'rejected' ||
+      'cancelled' ||
+      'unavailable' ||
+      'inactive' ||
+      'disabled' ||
+      'suspended' ||
+      'locked' => const Color(0xFFAC2430),
       'pending' ||
       'revision_requested' ||
       'overtime' ||
@@ -171,7 +182,7 @@ class StatusBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(7),
       ),
       child: Text(
-        context.t(status),
+        context.t(key),
         style: TextStyle(
           color: color,
           fontWeight: FontWeight.w600,

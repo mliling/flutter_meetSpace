@@ -4,6 +4,7 @@ import '../core/copy.dart';
 import '../core/repository.dart';
 import '../core/session.dart';
 import '../shared/widgets.dart';
+import 'admin.dart';
 import 'bookings.dart';
 
 class MorePage extends StatefulWidget {
@@ -84,6 +85,56 @@ class _MorePageState extends State<MorePage> {
               ),
             ),
           ),
+        if (s.hasRole('super_admin')) ...[
+          const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              context.t('administration'),
+              style: Theme.of(
+                context,
+              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.manage_accounts_outlined),
+              title: Text(context.t('users')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => AdminUsersPage(session: s)),
+              ),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.account_tree_outlined),
+              title: Text(context.t('divisions')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => AdminDivisionsPage(session: s),
+                ),
+              ),
+            ),
+          ),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.business_outlined),
+              title: Text(context.t('departments')),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => AdminDepartmentsPage(session: s),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         Card(
           child: ListTile(
             leading: const Icon(Icons.notifications_none),
